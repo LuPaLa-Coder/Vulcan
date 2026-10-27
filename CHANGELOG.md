@@ -1,5 +1,15 @@
 # Vulcan Release History
 
+## [Unreleased]
+
+### Native Fast Path
+- Gli agenti non sono più l'unico percorso: Vulcan-Dispatch risponde `NATIVE`
+  per modifiche piccole e locali (max 1–2 file, nessun segnale SCA/cloud/pattern).
+- Aggiunte regole `NATIVE_HINT` e `NATIVE_FALLBACK` in `routing-rules.tsv` e casi
+  RC-D25..D30 (positivi e negativi) negli eval; `NATIVE_EXCLUDE` esclude
+  richieste di creazione/scaffolding.
+- `docs/usage.md`: nuova sezione «Quando NON serve un agente».
+
 ## [2026.10.14.0] - 2026-10-14
 
 ### Vulcan-Dispatch

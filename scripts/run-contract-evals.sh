@@ -43,13 +43,16 @@ route_prompt() {
   local write_match=0
   local mutation_match=0
   local aws_pattern azure_pattern sca_pattern write_pattern mutation_pattern
-  local default_route conflict_route cloud_generic_pattern
+  local default_route conflict_route cloud_generic_pattern native_hint_pattern native_route native_exclude_pattern
   aws_pattern=$(rule_value domain Vulcan-AWS)
   azure_pattern=$(rule_value domain Vulcan-Azure)
   sca_pattern=$(rule_value domain Vulcan-SCA)
   write_pattern=$(rule_value intent WRITE)
   mutation_pattern=$(rule_value intent MUTATION)
   default_route=$(rule_value policy DEFAULT)
+  native_hint_pattern=$(rule_value intent NATIVE_HINT)
+  native_route=$(rule_value policy NATIVE_FALLBACK)
+  native_exclude_pattern=$(rule_value policy NATIVE_EXCLUDE)
   conflict_route=$(rule_value policy CLOUD_CONFLICT)
   cloud_generic_pattern=$(rule_value policy CLOUD_GENERIC_PATTERN)
 
@@ -90,6 +93,13 @@ route_prompt() {
   done < contracts/routing-rules.tsv
 
   [[ -n "$selected_route" ]] || selected_route="$default_route"
+
+  if [[ "$selected_route" == "$default_route" ]] && (( sca_match == 0 )) &&
+     grep -Eqi "$native_hint_pattern" <<<"$lowered" &&
+     ! grep -Eqi "$native_exclude_pattern" <<<"$lowered"; then
+    printf '%s' "$native_route"
+    return
+  fi
 
   if [[ "$selected_route" == *"->"* ]]; then
     printf '%s' "$selected_route"
@@ -175,9 +185,12 @@ validate_routing_rules() {
     "intent:WRITE" \
     "intent:MUTATION" \
     "intent:READ_ONLY" \
+    "intent:NATIVE_HINT" \
     "policy:DEFAULT" \
     "policy:CLOUD_CONFLICT" \
-    "policy:CLOUD_GENERIC_PATTERN"; do
+    "policy:CLOUD_GENERIC_PATTERN" \
+    "policy:NATIVE_FALLBACK" \
+    "policy:NATIVE_EXCLUDE"; do
     [[ -n "$(rule_value "${required%%:*}" "${required#*:}")" ]] ||
       fail "Missing required routing rule: $required"
   done
@@ -187,6 +200,7 @@ validate_agent_contracts() {
   assert_contains Vulcan.Dispatch.agent.md "Segnali provider-agnostic o nessun segnale cloud"
   assert_contains Vulcan.Dispatch.agent.md "handoff strutturato"
   assert_contains Vulcan.Dispatch.agent.md "### Azione per il chiamante"
+  assert_contains Vulcan.Dispatch.agent.md "## Native Fast Path"
   assert_contains Vulcan.Dispatch.agent.md 'spawnare `vulcan:Vulcan-SCA` (obbligatorio'
   assert_not_contains Vulcan.Dispatch.agent.md \
     '| RC-D6 | "crea API" senza target cloud | Chiede: "AWS, Azure o provider-agnostic?" |'

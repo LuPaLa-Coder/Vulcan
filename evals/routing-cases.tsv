@@ -21,3 +21,9 @@ RC-D21	crea una state machine per gli ordini	Vulcan-Core	write
 RC-D22	compila per arm e x64	Vulcan-Core	write
 RC-D23	deploya questa API sul cloud	CLARIFY	write
 RC-D24	modifica il servizio e poi fai scan	Vulcan-Core->Vulcan-SCA	write
+RC-D25	rinomina il metodo Foo in Bar in OrderService.cs	NATIVE	write
+RC-D26	correggi il null check in questo metodo	NATIVE	write
+RC-D27	aggiungi una proprietà Note alla classe Order	NATIVE	write
+RC-D28	correggi le vulnerabilità nuget	Vulcan-SCA	write
+RC-D29	correggi il typo in una Lambda	Vulcan-AWS	write
+RC-D30	aggiungi una proprietà a Order e crea il DbContext con migration	Vulcan-Core	write

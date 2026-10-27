@@ -13,7 +13,17 @@ La famiglia Vulcan è composta da sei agenti specializzati per lo sviluppo C#:
 | **Vulcan-Azure** | Azure | Functions, Cosmos DB, Service Bus, Container Apps, Key Vault, Bicep |
 | **Vulcan-SCA** | Software Composition Analysis | Scansione/remediation dipendenze NuGet (vulnerabilità, deprecazioni, outdated) |
 
-Ogni agente è completo e auto-sufficiente per il suo target. Scegli l'agente giusto prima di iniziare.
+Ogni agente è completo e auto-sufficiente per il suo target. Scegli l'agente solo quando serve: per modifiche piccole e locali non è necessario (vedi sotto).
+
+## Quando NON serve un agente
+
+Usa la modalità nativa del tuo coding tool, senza Vulcan, se il task:
+
+- tocca al massimo 1–2 file esistenti, senza scaffolding né nuovi progetti;
+- è una modifica locale (fix, rename, nuovo metodo o proprietà, ritocco di config o `.csproj`, correzione di un test);
+- non coinvolge servizi cloud, pattern avanzati, dipendenze NuGet o migrazioni di versione.
+
+Vulcan-Dispatch risponde `NATIVE` in questi casi. Nel dubbio, usa un agente.
 
 ## Workflow
 

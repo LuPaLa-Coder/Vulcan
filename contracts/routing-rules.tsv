@@ -5,9 +5,12 @@ domain	Vulcan-AWS	lambda|function urls|serverless function|dynamodb|documentdb|s
 domain	Vulcan-Azure	function app|azure functions|durable functions|cosmos db|azure sql|table storage|blob storage|queue storage|azure files|service bus|event grid|event hubs|key vault|bicep|container apps|app service|aks|entra id|application insights|azure monitor|log analytics|azd|apim|front door|application gateway|azure openai|semantic kernel|azure\.|microsoft\.azure\.|azure resource manager|arm template|arm deployment
 domain	Vulcan-Patterns	cqrs|event sourcing|signalr|websocket|real-time|graphql|feature flag|cache stampede|distributed cache|benchmark|profiling
 domain	Vulcan-Core	console|api rest|minimal api|grpc|libreria|worker|nuget|docker|postgresql|mongodb|sqlite|sql server|entity framework|dapper
-intent	WRITE	risolvi|aggiorna|remediation|genera|crea|scrivi|aggiungi|scaffold|migra|modernizza|sostituisci|modifica|implementa|refactor|deploy|compila|(^|[^[:alnum:]_])(fix|pin)([^[:alnum:]_]|$)
+intent	WRITE	risolvi|aggiorna|rinomina|correggi|remediation|genera|crea|scrivi|aggiungi|scaffold|migra|modernizza|sostituisci|modifica|implementa|refactor|deploy|compila|(^|[^[:alnum:]_])(fix|pin)([^[:alnum:]_]|$)
 intent	MUTATION	genera|crea|scrivi|aggiungi|scaffold|modifica|implementa|refactor|sostituisci|deploy|compila|(^|[^[:alnum:]_])pin([^[:alnum:]_]|$)
 intent	READ_ONLY	analizza|review|audit|ispeziona|valuta|progetta
+intent	NATIVE_HINT	rinomina|correggi|typo|fix veloce|piccola modifica|una riga|null check|aggiungi (una )?propriet
 policy	DEFAULT	Vulcan-Core
 policy	CLOUD_CONFLICT	CLARIFY
 policy	CLOUD_GENERIC_PATTERN	cloud|serverless
+policy	NATIVE_FALLBACK	NATIVE
+policy	NATIVE_EXCLUDE	crea|genera|scaffold|migration|progetto|servizio|dbcontext|refactor| e poi 
