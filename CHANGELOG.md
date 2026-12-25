@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Contesto ridotto nel plugin Claude Code
+- Core, Patterns, AWS e Azure dichiarano `Read, Edit, Write, Grep, Glob, Bash`
+  invece di ereditare tutti i tool dell'host: circa 20k token in meno a turno
+  con molti server MCP configurati.
+- Installer e plugin Claude Code portati da `3.4.2` a `3.4.3`.
+
 ### Native Fast Path
 - Gli agenti non sono più l'unico percorso: Vulcan-Dispatch risponde `NATIVE`
   per modifiche piccole e locali (max 1–2 file, nessun segnale SCA/cloud/pattern).

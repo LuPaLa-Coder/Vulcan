@@ -4,8 +4,8 @@
 #
 #  Genera plugin/agents/*.md dai file sorgente root (Vulcan.*.agent.md), che
 #  restano l'unica fonte di verità anche per install.sh. Il frontmatter segue
-#  la variante "claude" di install.sh: name, description, version e, solo per
-#  Dispatch e SCA, la lista tools.
+#  la variante "claude" di install.sh: name, description, version e, per gli
+#  agenti con una voce in TOOLS, la lista tools.
 #
 #  Uso:  ./scripts/build-plugin.sh
 #  Da rieseguire dopo ogni modifica a Vulcan.*.agent.md.
@@ -35,15 +35,17 @@ DEST_FILE=(
     "vulcan-sca.md"
 )
 # Tools Claude Code per agente (vuoto = ereditati dall'host).
+# Lista sempre esplicita: ereditando tutto, gli schemi dei server MCP
+# finiscono nel contesto e vengono riletti a ogni turno.
 # Dispatch non ha Agent: il tool Agent lancia in background e Dispatch chiudeva
 # il turno prima del figlio, quindi sceglie il target e restituisce l'handoff.
-# Gli agenti senza Agent nei tools ricevono delegation-mode: handoff.
+# Gli agenti di sola lettura senza Agent nei tools ricevono delegation-mode: handoff.
 TOOLS=(
     "Read, Grep, Glob"
-    ""
-    ""
-    ""
-    ""
+    "Read, Edit, Write, Grep, Glob, Bash"
+    "Read, Edit, Write, Grep, Glob, Bash"
+    "Read, Edit, Write, Grep, Glob, Bash"
+    "Read, Edit, Write, Grep, Glob, Bash"
     "Read, Grep, Glob, Bash, Agent"
 )
 
@@ -108,7 +110,8 @@ build_agent() {
         [[ -n "$tools" ]] && echo "tools: ${tools}"
         echo "---"
         echo ""
-        if [[ -n "$tools" ]]; then
+        # Il contratto dichiara agent-write-policy: denied, quindi non va agli agenti che scrivono.
+        if [[ -n "$tools" && "$tools" != *Write* ]]; then
             if [[ "$tools" == *Agent* ]]; then host_contract; else host_contract handoff; fi
         fi
         echo "<!-- File generato da scripts/build-plugin.sh — non modificare a mano."
