@@ -23,7 +23,7 @@ RED='\033[0;31m'   GREEN='\033[0;32m'   YELLOW='\033[1;33m'
 CYAN='\033[0;36m'  BOLD='\033[1m'      NC='\033[0m'
 
 # ── Configurazione ───────────────────────────────────────────────────────────
-VULCAN_VERSION="3.4.4"
+VULCAN_VERSION="3.5.0"
 REPO_URL="https://raw.githubusercontent.com/LuPaLa-Coder/Vulcan/main"
 HOST_CAPABILITIES_FILE="contracts/host-capabilities.tsv"
 SCRIPT_DIR="${SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)}"
@@ -288,6 +288,13 @@ get_agent_body() {
       c >= 2 { print }
     ' "$src")
 
+    local references
+    if ! references=$(get_agent_references "$body"); then
+        [[ "$src" == "$SCRIPT_DIR/$agent_file" ]] || rm -f "$src"
+        return 1
+    fi
+    [[ -z "$references" ]] || body+=$'\n'"$references"
+
     # Salva in cache
     eval "$varname=\"\$body\""
 
@@ -297,6 +304,36 @@ get_agent_body() {
     fi
 
     echo "$body"
+}
+
+# ── References ──────────────────────────────────────────────────────────────
+# Gli agenti rimandano a references/*.md. Qui si installa un solo file per
+# agente, quindi i file citati vengono accodati al corpo.
+get_agent_references() {
+    local body="$1"
+    local ref content printed=" "
+
+    while IFS= read -r ref; do
+        [[ -n "$ref" && "$printed" != *" $ref "* ]] || continue
+        printed+="$ref "
+        if [[ -f "$SCRIPT_DIR/$ref" ]]; then
+            content=$(cat "$SCRIPT_DIR/$ref")
+        elif command -v curl &>/dev/null; then
+            content=$(curl -fsSL "${REPO_URL}/${ref}") || content=""
+        elif command -v wget &>/dev/null; then
+            content=$(wget -q -O - "${REPO_URL}/${ref}") || content=""
+        else
+            content=""
+        fi
+        if [[ -z "$content" ]]; then
+            echo -e "${RED}✗${NC} Impossibile caricare ${ref}" >&2
+            return 1
+        fi
+        if [[ "$printed" == " $ref " ]]; then
+            printf '\n---\n\n# Allegati\n\nContenuto dei file `references/` citati sopra: non serve aprirli.\n'
+        fi
+        printf '\n<!-- %s -->\n\n%s\n' "$ref" "$content"
+    done < <(grep -oE 'references/[a-z0-9-]+\.md' <<<"$body" || true)
 }
 
 # ── Frontmatter per piattaforma ──────────────────────────────────────────────

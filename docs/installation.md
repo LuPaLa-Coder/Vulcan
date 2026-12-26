@@ -39,7 +39,7 @@ Provare un checkout locale prima di pubblicare (Claude Code):
 claude --plugin-dir ./plugin
 ```
 
-I file in `plugin/agents/` sono generati dai `Vulcan.*.agent.md` in root da `scripts/build-plugin.sh`: rieseguirlo dopo ogni modifica a un agente.
+I file in `plugin/agents/` sono generati dai `Vulcan.*.agent.md` in root da `scripts/build-plugin.sh`: rieseguirlo dopo ogni modifica a un agente o a `references/`. Le parti specialistiche stanno in `references/`: il plugin le legge al bisogno, `install.sh` le accoda al file dell'agente.
 
 ## Script — OpenCode, Cursor, Windsurf, Codex
 

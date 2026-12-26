@@ -139,10 +139,11 @@ jobs:
       - name: Check agent sizes
         run: |
           echo "Checking agent file sizes..."
-          max_lines=900
-          max_size_bytes=45056
+          # Oltre il limite: spostare le parti specialistiche in references/.
+          max_lines=600
+          max_size_bytes=28672
 
-          for agent in Vulcan.*.agent.md; do
+          for agent in Vulcan.*.agent.md references/*.md; do
             lines=$(wc -l < "$agent")
             size_bytes=$(wc -c < "$agent")
 
@@ -182,3 +183,13 @@ jobs:
             exit 1
           fi
           echo "✓ Nessun drift nei blocchi condivisi"
+
+      - name: Rigenera il plugin e confronta
+        run: |
+          bash scripts/build-plugin.sh
+          if [ -n "$(git status --porcelain plugin)" ]; then
+            git diff -- plugin
+            echo "❌ plugin/ non è allineato ai sorgenti. Rilanciare scripts/build-plugin.sh."
+            exit 1
+          fi
+          echo "✓ plugin/ allineato"

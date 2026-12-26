@@ -7,14 +7,18 @@
 #  la variante "claude" di install.sh: name, description, version e, per gli
 #  agenti con una voce in TOOLS, la lista tools.
 #
+#  Copia anche references/ in plugin/ e ne rende assoluti i percorsi nel corpo:
+#  l'agente lavora nella cartella dell'utente, dove quei file non esistono.
+#
 #  Uso:  ./scripts/build-plugin.sh
-#  Da rieseguire dopo ogni modifica a Vulcan.*.agent.md.
+#  Da rieseguire dopo ogni modifica a Vulcan.*.agent.md o references/.
 # =============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 AGENTS_DIR="$ROOT/plugin/agents"
+REFS_DIR="$ROOT/plugin/references"
 
 RED='\033[0;31m' GREEN='\033[0;32m' NC='\033[0m'
 
@@ -51,6 +55,9 @@ TOOLS=(
 
 mkdir -p "$AGENTS_DIR"
 rm -f "$AGENTS_DIR"/*.md
+mkdir -p "$REFS_DIR"
+rm -f "$REFS_DIR"/*.md
+cp "$ROOT"/references/*.md "$REFS_DIR"/
 
 frontmatter_field() {
     awk -v field="$2" '
@@ -116,7 +123,8 @@ build_agent() {
         fi
         echo "<!-- File generato da scripts/build-plugin.sh — non modificare a mano."
         echo "     Sorgente: $1 (root). -->"
-        body_of "$src"
+        # shellcheck disable=SC2016 # la variabile la risolve Claude Code, non la shell
+        body_of "$src" | sed 's#`references/#`${CLAUDE_PLUGIN_ROOT}/references/#g'
     } > "$dest"
     echo -e "  ${GREEN}✓${NC} plugin/agents/$2 <- $1"
 }

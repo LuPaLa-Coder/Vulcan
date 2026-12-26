@@ -311,7 +311,7 @@ validate_installer_contracts() {
 }
 
 validate_medium_priority_contracts() {
-  local agent
+  local agent ref
   for agent in \
     Vulcan.Core.agent.md \
     Vulcan.AWS.agent.md \
@@ -339,15 +339,54 @@ validate_medium_priority_contracts() {
     "- Outdated residui: [N, con motivazione e piano]"
 
   assert_not_contains Vulcan.Patterns.agent.md "DateTimeOffset.UtcNow"
+  for ref in references/patterns-*.md; do
+    assert_not_contains "$ref" "DateTimeOffset.UtcNow"
+  done
   assert_not_contains Vulcan.Patterns.agent.md "SemaphoreSlim> _gates"
-  assert_contains Vulcan.Patterns.agent.md "TimeProvider clock"
-  assert_contains Vulcan.Patterns.agent.md "_inflight.TryRemove(key, out _)"
+  assert_not_contains references/patterns-caching.md "SemaphoreSlim> _gates"
+  assert_contains references/patterns-cqrs.md "TimeProvider clock"
+  assert_contains references/patterns-caching.md "_inflight.TryRemove(key, out _)"
   assert_contains Vulcan.Patterns.agent.md "<!-- BEGIN:PARTIAL:guardrail-common -->"
   assert_contains Vulcan.Patterns.agent.md "<!-- BEGIN:PARTIAL:profili-operativi -->"
   assert_contains Vulcan.SCA.agent.md "<!-- BEGIN:PARTIAL:guardrail-common -->"
   assert_contains Vulcan.Dispatch.agent.md "<!-- BEGIN:PARTIAL:guardrail-common -->"
-  assert_contains Vulcan.Core.agent.md 'select((.package as $package | $findings | index($package)) == null)'
-  assert_contains Vulcan.Core.agent.md 'all(.deprecated[]?;'
+  assert_contains references/core-dipendenze-ci.md 'select((.package as $package | $findings | index($package)) == null)'
+  assert_contains references/core-dipendenze-ci.md 'all(.deprecated[]?;'
+}
+
+validate_references() {
+  local ref agent slug
+  for ref in references/*.md; do
+    grep -Fq -- "\`$ref\`" Vulcan.*.agent.md || fail "$ref is not cited by any agent"
+    cmp -s "$ref" "plugin/$ref" || fail "plugin/$ref is stale: run scripts/build-plugin.sh"
+    if grep -Eq '\]\([^)]*\.agent\.md' "$ref"; then
+      fail "$ref links to an agent file: the path breaks inside the plugin"
+    fi
+  done
+  for ref in plugin/references/*.md; do
+    [[ -f "references/$(basename "$ref")" ]] || fail "$ref has no source"
+  done
+  while IFS= read -r ref; do
+    [[ -f "$ref" ]] || fail "Agent cites a missing file: $ref"
+  done < <(grep -hoE 'references/[a-z0-9-]+\.md' Vulcan.*.agent.md | sort -u)
+  # shellcheck disable=SC2016
+  if grep -hoE '.references/[a-z0-9-]+\.md' plugin/agents/*.md | grep -q '^`'; then
+    fail "Plugin agent cites references/ relative to the working directory"
+  fi
+
+  # Gli host senza plugin ricevono un file solo: deve contenere ogni file citato.
+  local body
+  for slug in Core AWS Azure Patterns; do
+    agent="Vulcan.$slug.agent.md"
+    body=$(VULCAN_INSTALLER_LIBRARY_ONLY=true bash -c '
+      source ./install.sh
+      SCRIPT_DIR=$PWD
+      get_agent_body "$1"
+    ' _ "$agent")
+    while IFS= read -r ref; do
+      [[ "$body" == *"$(cat "$ref")"* ]] || fail "install.sh does not embed $ref in $agent"
+    done < <(grep -oE 'references/[a-z0-9-]+\.md' "$agent" | sort -u)
+  done
 }
 
 validate_dependency_exception_filter() {
@@ -417,6 +456,7 @@ validate_routing_cases
 validate_agent_contracts
 validate_installer_contracts
 validate_medium_priority_contracts
+validate_references
 validate_dependency_exception_filter
 
 if (( failures > 0 )); then

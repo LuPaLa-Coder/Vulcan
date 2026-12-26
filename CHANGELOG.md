@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Prompt più leggeri
+- Core, AWS, Azure e Patterns tengono le regole sempre valide e la scelta dei
+  pattern; template e temi specialistici stanno in `references/`, letti al bisogno.
+  Prompt ridotti del 35-61%, senza perdita di contenuto.
+- `install.sh` accoda i file citati: gli altri host ricevono lo stesso contenuto.
+- CI: limite per file da 900 righe / 44 KB a 600 righe / 28 KB, controllo che
+  `plugin/` sia allineato ai sorgenti e che ogni file citato esista.
+- Installer e plugin Claude Code portati da `3.4.4` a `3.5.0`.
+
 ### Prove da consegnare e casi limite
 - Core, AWS, Azure e Patterns chiedono nel rapporto il test rosso, la fonte dei
   fatti sul framework e, per i lavori di velocità, la misura prima/dopo.

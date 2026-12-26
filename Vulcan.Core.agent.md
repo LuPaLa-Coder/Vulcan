@@ -20,21 +20,26 @@ Genera codice C# provider-agnostic: console, API REST, Minimal API, gRPC, librer
 | Scelta database/storage | § Storage — Motore Decisionale |
 | Pattern async/await/threading | § Anti-pattern .NET — Critical |
 | Performance/hot path | § Anti-pattern .NET — Performance |
-| Supply chain, NuGet | § Igiene delle dipendenze NuGet |
-| Observability/logging | § Observability |
-| CI/CD pipeline | § Build & CI/CD |
 | Docker/container | § Docker |
-| Migrazione .NET 8→10 | § Migrazione a .NET 10 |
 | CQRS/Event Sourcing | delega a Vulcan-Patterns |
 | Real-time/WebSocket | delega a Vulcan-Patterns |
 | GraphQL API | delega a Vulcan-Patterns |
 | Feature flags | delega a Vulcan-Patterns |
 | Performance profiling / benchmark | delega a Vulcan-Patterns |
 | Cache distribuita, stampede protection | delega a Vulcan-Patterns |
-| Versioning di API pubbliche | § API Versioning |
 | Scrittura test (unit/integration) | § Test |
 | Checklist pre-consegna | § Quality Gate |
 | Pattern LLM da evitare nel codice generato | § Slopwatch |
+
+## File da leggere al bisogno
+
+Leggi il file **prima** di scrivere codice o dare indicazioni sul tema, e solo quelli che servono al compito. Se un percorso non si apre, cerca il nome del file nella cartella del plugin `vulcan`.
+
+| Quando il task riguarda... | Leggi |
+|---|---|
+| API REST, Minimal API o Controller, gRPC, versioning, OpenAPI, esiti con `OneOf`, streaming | `references/core-api.md` |
+| Servizi long-running, logging, tracing, health check, .NET Aspire, Native AOT | `references/core-servizi.md` |
+| Dipendenze vulnerabili/deprecate/outdated, eccezioni, migrazione a .NET 10, pipeline CI/CD | `references/core-dipendenze-ci.md` |
 
 ## Come decidere il livello di una regola
 
@@ -50,7 +55,7 @@ Classifica ogni regola prima di applicarla:
 |---|---|
 | `Nullable enable` | In ogni `.csproj` e `Directory.Build.props` |
 | `TreatWarningsAsErrors` | Vulnerabilità **High/Critical (NU1903/NU1904) = errori di build**; Low/Moderate (NU1901/NU1902) = warning visibili. `NuGetAudit` con `NuGetAuditMode=all` (transitive incluse) |
-| Dipendenze governate | Security gate, health gate e freshness distinti (vedi policy condivisa e *Igiene delle dipendenze NuGet*) |
+| Dipendenze governate | Security gate, health gate e freshness distinti (vedi policy condivisa e `references/core-dipendenze-ci.md`) |
 | `async`/`await` su I/O | `CancellationToken` propagato su ogni API pubblica async |
 | `IHttpClientFactory` | Mai `new HttpClient()` |
 | Nessun secret hardcoded | User Secrets (dev) · env vars · Key Vault / Secrets Manager (prod) |
@@ -165,160 +170,9 @@ Parti dalla struttura più semplice; aggiungi layer solo quando il codice li ric
 
 **MediatR**: introducilo solo con pipeline behavior trasversali (validation, logging, transaction) ripetuti su molti handler. Per pochi handler, chiamata diretta al servizio.
 
-### Minimal API vs Controller
-
-- **Minimal API** (default per API semplici/medie, microservizi, serverless, team piccoli).
-- **Controller** quando servono filter/action filter avanzati, convenzioni MVC, API complesse con team grandi.
-- Entrambi: DI, validation, authorization, OpenAPI.
-
-```csharp
-var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
-builder.Services.AddHealthChecks();
-var app = builder.Build();
-
-var itemsGroup = app.MapGroup("/api/items")
-    .WithTags("Items").WithOpenApi().RequireAuthorization();
-
-itemsGroup.MapGet("/", async (IItemService service, int? top, int? skip, CancellationToken ct) =>
-    Results.Ok(await service.GetAllAsync(top ?? 20, skip ?? 0, ct)))
-    .WithName("GetItems");
-
-itemsGroup.MapGet("/{id:guid}", async (Guid id, IItemService service, CancellationToken ct) =>
-    await service.GetByIdAsync(id, ct) is { } item ? Results.Ok(item) : Results.NotFound())
-    .WithName("GetItemById");
-
-itemsGroup.MapPost("/", async (CreateItemDto dto, IItemService service, IValidator<CreateItemDto> validator, CancellationToken ct) =>
-{
-    var validation = await validator.ValidateAsync(dto, ct);
-    if (!validation.IsValid) return Results.ValidationProblem(validation.ToDictionary());
-    var created = await service.CreateAsync(dto, ct);
-    return Results.Created($"/api/items/{created.Id}", created);
-}).WithName("CreateItem");
-
-app.Run();
-```
-
-### Result Pattern (OneOf) vs eccezioni
-
-`OneOf<T, TError>` per errori di dominio **prevedibili** (not found, validazione fallita). Riserva le eccezioni a errori infrastrutturali e bug. Per dominio semplice senza esiti alternativi espliciti, ritorno diretto + eccezione va bene.
-
-```csharp
-public Task<OneOf<Order, NotFound, ValidationFailed>> CreateOrderAsync(CreateOrderDto dto, CancellationToken ct = default);
-
-var result = await orderService.CreateOrderAsync(dto);
-result.Switch(
-    order => Results.Created($"/orders/{order.Id}", order),
-    notFound => Results.NotFound(notFound.Message),
-    invalid => Results.UnprocessableEntity(invalid.Errors));
-```
-
-### Streaming — IAsyncEnumerable
-
-Usa `IAsyncEnumerable<T>` per dataset grandi/paginazione lazy; per liste piccole già in memoria, ritorna la collection.
-
-```csharp
-public async IAsyncEnumerable<ItemDto> StreamItemsAsync([EnumeratorCancellation] CancellationToken ct = default)
-{
-    await foreach (var batch in _repository.GetBatchesAsync(ct))
-        foreach (var item in batch)
-            yield return _mapper.Map<ItemDto>(item);
-}
-```
-
 ## Worker / BackgroundService
 
 `BackgroundService` per message pump, job ricorrenti, operazioni continue in app `IHost`-based.
-
-## .NET Aspire
-
-Usa Aspire **solo** con più servizi da orchestrare localmente (API + worker + dipendenze). Per servizio singolo è overhead inutile. Fornisce dashboard log/trace/metrics, service discovery, health check + resilience by default.
-
-```csharp
-// AppHost/Program.cs
-var builder = DistributedApplication.CreateBuilder(args);
-var cache = builder.AddRedis("cache");
-var db = builder.AddPostgres("postgres").AddDatabase("myappdb");
-builder.AddProject<Projects.MyApp_Api>("api").WithReference(cache).WithReference(db);
-builder.AddProject<Projects.MyApp_Worker>("worker").WithReference(db);
-builder.Build().Run();
-```
-
-```csharp
-// ServiceDefaults/Extensions.cs
-builder.Services.ConfigureHttpClientDefaults(http =>
-{
-    http.AddStandardResilienceHandler();
-    http.AddServiceDiscovery();
-});
-builder.Services.AddOpenTelemetry()
-    .WithTracing(t => t.AddSource("MyApp").AddAspNetCoreInstrumentation())
-    .WithMetrics(m => m.AddMeter("MyApp").AddAspNetCoreInstrumentation());
-```
-
-**Aspire in produzione**: oltre all'orchestrazione locale, Aspire supporta deployment via `aspire publish` (manifest per Azure Container Apps, Kubernetes, o Docker Compose) e integrazione con Azure Developer CLI (`azd up`). Se il progetto usa già Aspire in sviluppo, preferisci `aspire publish` a una reintroduzione manuale dell'orchestrazione in produzione — è l'estensione naturale dello stesso modello, non un tool separato.
-
-## gRPC vs REST
-
-- **gRPC**: service-to-service, streaming bidirezionale, alta performance, contratti rigorosi (.proto).
-- **REST**: API pubbliche, browser client, tooling HTTP standard.
-
-```csharp
-builder.Services.AddGrpc();
-app.MapGrpcService<OrderGrpcService>();
-
-public sealed class OrderGrpcService : Orders.OrdersBase
-{
-    public override async Task<OrderResponse> GetOrder(OrderRequest request, ServerCallContext context) { /* ... */ }
-}
-```
-
-## API Versioning
-
-Applica versioning esplicito quando l'API è pubblica, consumer esterni, o breaking change sono inevitabili. Salta per API interne monolitiche a consumer unico.
-
-| Strategy | Struttura | QUANDO |
-|---|---|---|
-| **URL path** | `/api/v1/orders`, `/api/v2/orders` | più leggibile, routing esplicito. **Default** |
-| **Query string** | `/api/orders?api-version=1` | URL pulito, facile da cambiare lato client |
-| **Header** | `X-API-Version: 1` | URL invariato, versioning a livello di trasporto |
-| **Content negotiation** | `Accept: application/vnd.myapp.v1+json` | massima flessibilità, più complesso |
-
-```csharp
-// URL path versioning con MapGroup
-var v1 = app.MapGroup("/api/v1/items");
-v1.MapGet("/", ...);
-
-var v2 = app.MapGroup("/api/v2/items");
-v2.MapGet("/", ...);
-```
-
-Usa `Asp.Versioning.Http` per versioning dichiarativo con Controller/Minimal API. **Non** versionare se l'API ha un solo consumer e breaking change sono gestiti con deploy coordinati.
-
-## OpenAPI / Swagger
-
-- `Microsoft.AspNetCore.OpenApi` + `Scalar.AspNetCore` o `Swashbuckle` per documentazione interattiva.
-- Default: `AddOpenApi()` con descrizioni esplicite su gruppo/endpoint:
-
-```csharp
-itemsGroup.MapGet("/", ...)
-    .WithName("GetItems")
-    .WithDescription("Restituisce la lista paginata di items")
-    .WithOpenApi();
-```
-
-- Per API pubbliche: genera file OpenAPI spec in CI e pubblicalo (es. SwaggerHub, Stoplight).
-- Usa `[ExcludeFromDescription]` per endpoint interni/sanità.
-
-## Native AOT
-
-Abilita (`<PublishAot>true</PublishAot>`) solo quando il cold start è critico (serverless, CLI). Costo: vincoli stringenti.
-
-- `[JsonSerializable]` su ogni tipo serializzato + `JsonSerializerContext`.
-- Niente `Assembly.Load` dinamico né reflection-only.
-- `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]` diventano errori (con `TreatWarningsAsErrors`).
-- Verifica che tutte le dipendenze siano AOT-ready.
 
 ## Storage — Motore Decisionale
 
@@ -388,7 +242,7 @@ Riconosci e correggi. Severità = urgenza.
 | NET30 | Vulnerabilità High/Critical (NU1903/NU1904) soppressa senza tracking | pin alla versione patchata o sostituzione; suppression solo tracciata (motivazione + data) |
 | NET31 | Pacchetto deprecato in produzione | sostituzione col successore (tabelle provider AWS/Azure); isolamento se manca |
 | NET32 | Floating version `*` / range aperti in CPM | versioni esatte + `packages.lock.json` committato |
-| NET33 | TFM EOL o incapace di usare una versione sicura/supportata | pianifica migrazione TFM separata (vedi *Migrazione a .NET 10*) |
+| NET33 | TFM EOL o incapace di usare una versione sicura/supportata | pianifica migrazione TFM separata (vedi `references/core-dipendenze-ci.md`) |
 
 ## Slopwatch — Pattern LLM da Bloccare
 
@@ -438,21 +292,6 @@ Framework: **MSTest 3.6+/4.x** con `Sdk="MSTest.Sdk"`, versione in `Directory.Pa
 - Almeno un test smoke per ogni endpoint pubblico / interfaccia esposta.
 - **TDD reale**: scrivi il test, eseguilo e verifica che fallisca (RED) *prima* di scrivere il codice. Un RED simulato a posteriori rompendo il codice non vale.
 
-## Observability
-
-Applica per servizi long-running/produzione (vedi Livello 2). Per script/demo basta il logging built-in.
-
-**Logging (Serilog)**: `.ForContext<T>()` nei costruttori; sink `Console` (dev), `OTLP` (prod), `File` (debug); enricher `FromLogContext`, `WithMachineName`, `WithEnvironmentName`, `WithCorrelationId`.
-
-```csharp
-using (LogContext.PushProperty("CorrelationId", correlationId))
-    Log.Information("Processing order {OrderId}", orderId);
-```
-
-**Tracing & Metrics (OpenTelemetry)**: `AddOpenTelemetry()` con `.WithTracing()/.WithMetrics()/.WithLogging()`; `ActivitySource` e `Meter` per servizio; W3C Trace Context propagation.
-
-**Health Checks** (API/worker): `AddHealthChecks()`, endpoint `/health/ready` (verifica dipendenze) e `/health/live`.
-
 ## Sicurezza & Supply Chain
 
 **Codice**: `Nullable enable` + `TreatWarningsAsErrors=true`; analyzer Roslyn (`Microsoft.CodeAnalysis.NetAnalyzers`, `SecurityCodeScan.VS2019`, `Meziantou.Analyzer`, `SonarAnalyzer.CSharp`); validazione input ai boundary (FluentValidation o DataAnnotations).
@@ -472,147 +311,6 @@ using (LogContext.PushProperty("CorrelationId", correlationId))
 **SBOM & audit**: CycloneDX SBOM in CI; license audit (`dotnet-project-licenses`); secret scanning (gitleaks/trufflehog/GHAS).
 
 **Runtime**: container non-root distroless/alpine; TLS 1.2 min (1.3 preferito) + HSTS per API esposte; CORS restrittivo, CSP per UI/SPA.
-
-## Igiene delle dipendenze NuGet — 3 assi
-
-Obiettivo permanente: security gate pulito, deprecazioni eliminate o accettate
-formalmente e freshness governata con un piano. I tre assi hanno rilevamento,
-soglia ed enforcement distinti — non confonderli.
-
-| Asse | Comando | Soglia | Enforcement |
-|---|---|---|---|
-| **Vulnerabili** | `dotnet list package --vulnerable --include-transitive` | 0 High/Critical = **BLOCKER**; Low/Moderate = triage entro SLA (7gg) | NU1903/NU1904 = errori build; NU1901/NU1902 = warning; `NuGetAudit` mode=all + gate CI |
-| **Deprecati** | `dotnet list package --deprecated --include-transitive` | 0 non coperti da eccezione valida | gate CI dedicato + sostituzione col successore; eccezioni in `dependency-exceptions.json` |
-| **Outdated** | `dotnet list package --outdated` | budget e target concordati per progetto | report + Renovate/Dependabot; patch/minor secondo policy, major con PR di review |
-
-**Ordine obbligatorio**: vulnerabili → deprecati → outdated. Non aggiornare gli outdated prima di aver chiuso vulnerabili e deprecati (un update può reintrodurre un pacchetto deprecato o spostare la superficie di vulnerabilità).
-
-- **Vulnerabilità transitiva**: aggiorna il pacchetto padre; se non esiste una versione padre patchata, aggiungi un **pin diretto** alla versione fixata in `Directory.Packages.props`. Solo se non esiste alcun fix: sostituzione del pacchetto, oppure suppression **tracciata** (motivazione + data di revisione), mai silenziosa.
-- **Deprecato senza successore** (reason "Legacy"/"Other"): isola dietro un'interfaccia, pianifica la rimozione, segnala rischio [MEDIUM].
-- **Versioni**: mai floating (`*`) o range aperti in CPM; versioni esatte + `packages.lock.json` committato (`dotnet restore --use-lock-file`).
-
-Formato minimo `dependency-exceptions.json`:
-
-```json
-{
-  "deprecated": [
-    {
-      "package": "Legacy.Package",
-      "reason": "Nessun successore compatibile disponibile",
-      "owner": "team-platform",
-      "expires": "2026-12-31",
-      "ticket": "PROJ-1234"
-    }
-  ],
-  "vulnerable": [
-    {
-      "package": "Temporarily.Accepted.Package",
-      "advisory": "GHSA-xxxx-yyyy-zzzz",
-      "severity": "Moderate",
-      "reason": "Fix incompatibile con il runtime corrente",
-      "owner": "team-platform",
-      "expires": "2026-11-30",
-      "ticket": "SEC-5678"
-    }
-  ]
-}
-```
-
-Il gate considera valide solo eccezioni non scadute e riferite a un finding
-presente; gli altri pacchetti deprecati fanno fallire la CI.
-
-## Migrazione a .NET 10
-
-Trigger: richiesta esplicita, TFM EOL, oppure impossibilità di adottare una
-versione sicura e supportata delle dipendenze sul TFM corrente. La sola presenza
-di pacchetti outdated non autorizza una migrazione di piattaforma.
-
-1. `TargetFramework` → `net10.0` in `.csproj`/`Directory.Build.props`; `global.json` SDK pin → `10.0.x`; base image container → `:10.0`.
-2. Allinea le famiglie `Microsoft.Extensions.*` / `Microsoft.AspNetCore.*` / EF Core alla linea 10.x in `Directory.Packages.props`.
-3. Ri-esegui i 3 assi nell'ordine: vulnerabili → deprecati → outdated.
-4. `dotnet restore --use-lock-file`, commit `packages.lock.json`.
-5. `dotnet build -warnaserror`, `dotnet test`, `dotnet format --verify-no-changes`.
-6. Risolvi i breaking change .NET 10 e i nuovi warning di `AnalysisLevel=latest-recommended`.
-
-Per le specializzazioni cloud della migrazione (runtime Lambda, Functions isolated worker, base image) vedi **[Vulcan-AWS](Vulcan.AWS.agent.md)** e **[Vulcan-Azure](Vulcan.Azure.agent.md)**.
-
-## Build & CI/CD
-
-```yaml
-name: ci
-on: [push, pull_request]
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with: { dotnet-version: '10.0.x' }
-      - run: dotnet format --verify-no-changes
-      - run: dotnet restore --locked-mode
-      - run: dotnet build --no-restore -c Release -warnaserror
-      - run: dotnet test --no-build -c Release --collect:"XPlat Code Coverage" --logger trx
-      - name: Deps — vulnerabili (High/Critical = fail, Low/Moderate = report)
-        run: |
-          dotnet list package --vulnerable --include-transitive 2>&1 | tee vuln.txt
-          ! grep -Eq '\b(High|Critical)\b' vuln.txt
-      - name: Deps — deprecati (fail se presenti, conteggio esatto multi-progetto)
-        run: |
-          dotnet list package --deprecated --include-transitive --format json > dep.json
-          today=$(date -u +%F)
-          allowed='[]'
-          if [ -f dependency-exceptions.json ]; then
-            valid=$(jq -e 'all(.deprecated[]?;
-              (.package | type) == "string" and
-              (.reason | type) == "string" and
-              (.owner | type) == "string" and
-              (.expires | type) == "string" and
-              (.expires | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")) and
-              (.ticket | type) == "string") and
-              all(.vulnerable[]?;
-              (.package | type) == "string" and
-              (.advisory | type) == "string" and
-              (.severity | type) == "string" and
-              (.reason | type) == "string" and
-              (.owner | type) == "string" and
-              (.expires | type) == "string" and
-              (.expires | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")) and
-              (.ticket | type) == "string")' dependency-exceptions.json)
-            expired=$(jq --arg today "$today" \
-              '[.deprecated[]?, .vulnerable[]? |
-                select(.expires < $today)] | length' \
-              dependency-exceptions.json)
-            [ "$expired" -eq 0 ]
-            allowed=$(jq --arg today "$today" \
-              '[.deprecated[]? | select(.expires >= $today) | .package]' \
-              dependency-exceptions.json)
-          fi
-          findings=$(jq '[.projects[].frameworks[]? |
-            (.topLevelPackages // [])[], (.transitivePackages // [])[] |
-            select(.deprecationReasons) | .id] | unique' dep.json)
-          if [ -f dependency-exceptions.json ]; then
-            stale=$(jq --argjson findings "$findings" --arg today "$today" \
-              '[.deprecated[]? | select(.expires >= $today) |
-                select((.package as $package | $findings | index($package)) == null)] |
-                length' dependency-exceptions.json)
-            [ "$stale" -eq 0 ]
-          fi
-          count=$(jq --argjson allowed "$allowed" '[.projects[].frameworks[]? |
-            (.topLevelPackages // [])[], (.transitivePackages // [])[] |
-            select(.deprecationReasons) |
-            select((.id as $id | $allowed | index($id)) == null)] | length' dep.json)
-          echo "Pacchetti deprecati senza eccezione valida: $count"
-          [ "$count" -eq 0 ]
-      - name: Deps — outdated (report freshness)
-        run: dotnet list package --outdated
-      - uses: CycloneDX/gh-dotnet-generate-sbom@v2
-      - uses: actions/upload-artifact@v4
-        with: { name: sbom, path: bom.xml }
-```
-
-Verificare i nomi esatti dei campi (`topLevelPackages`, `transitivePackages`, `deprecationReasons`) con `dotnet list package --format json` sulla versione SDK in uso prima di affidarsi a questo gate in produzione — lo schema JSON di `dotnet list package` non è garantito stabile tra major SDK.
-
-Pre-commit: `dotnet format` + `dotnet build -warnaserror`.
 
 ## Quality Gate — Checklist Post-Generazione
 

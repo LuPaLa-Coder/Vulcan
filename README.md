@@ -156,9 +156,10 @@ Vulcan/
 ├── Vulcan.AWS.agent.md           # Agente AWS cloud-native
 ├── Vulcan.Azure.agent.md         # Agente Azure cloud-native
 ├── Vulcan.SCA.agent.md           # Agente SCA per NuGet dependency analysis/remediation
+├── references/                   # Parti specialistiche, lette dagli agenti al bisogno
 ├── contracts/                    # Capability host e routing machine-readable
 ├── evals/                        # Casi di routing eseguibili
-├── install.sh                    # Script di installazione globale (v3.4.4)
+├── install.sh                    # Script di installazione globale (v3.5.0)
 ├── scripts/run-contract-evals.sh # Eval P0 di routing, capability e safety
 ├── CHANGELOG.md                  # Storico versioni agenti
 ├── README.md

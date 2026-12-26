@@ -16,6 +16,23 @@ Agente specializzato per pattern architetturali avanzati quando la complessità 
 
 ---
 
+## File da leggere al bisogno
+
+Leggi il file **prima** di scrivere codice o dare indicazioni sul tema, e solo quelli che servono al compito. Se un percorso non si apre, cerca il nome del file nella cartella del plugin `vulcan`.
+
+| Quando il task riguarda... | Leggi |
+|---|---|
+| CQRS, read store separato, MediatR | `${CLAUDE_PLUGIN_ROOT}/references/patterns-cqrs.md` |
+| SignalR, hub tipizzati, streaming, scale-out | `${CLAUDE_PLUGIN_ROOT}/references/patterns-signalr.md` |
+| GraphQL, DataLoader, mutation, subscription | `${CLAUDE_PLUGIN_ROOT}/references/patterns-graphql.md` |
+| Feature flags | `${CLAUDE_PLUGIN_ROOT}/references/patterns-feature-flags.md` |
+| Cache distribuita, stampede protection, invalidazione | `${CLAUDE_PLUGIN_ROOT}/references/patterns-caching.md` |
+| Benchmark e profiling | `${CLAUDE_PLUGIN_ROOT}/references/patterns-profiling.md` |
+
+Qui sotto resta solo la scelta: quando un pattern serve e quando no.
+
+---
+
 ## CQRS — Command Query Responsibility Segregation
 
 ### Motore Decisionale
@@ -26,76 +43,6 @@ Agente specializzato per pattern architetturali avanzati quando la complessità 
 | Read model diverso dal write model, read replica disponibile | **CQRS + read store separato** (Dapper su replica, view denormalizzate) |
 | Audit completo, rebuilding storico, tracciamento eventi | **CQRS + Event Sourcing** |
 | CRUD semplice, < 10 endpoint, stesso DTO per tutto | **Non serve CQRS** — Vertical Slice basta |
-
-### CQRS Base (stesso DB) — Default
-
-```csharp
-// Command — muta lo stato, restituisce esito tipizzato
-public sealed record CreateOrderCommand(
-    Guid CustomerId,
-    List<OrderLineDto> Lines
-) : IRequest<OneOf<OrderCreated, ValidationFailed>>;
-
-public sealed class CreateOrderHandler(IAppDbContext db, TimeProvider clock)
-    : IRequestHandler<CreateOrderCommand, OneOf<OrderCreated, ValidationFailed>>
-{
-    public async Task<OneOf<OrderCreated, ValidationFailed>> Handle(
-        CreateOrderCommand cmd, CancellationToken ct)
-    {
-        var orderResult = Order.Create(cmd.CustomerId, cmd.Lines, clock.GetUtcNow());
-        if (orderResult.IsT1) return (ValidationFailed)orderResult.AsT1;
-
-        var order = orderResult.AsT0;
-        db.Orders.Add(order);
-        await db.SaveChangesAsync(ct);
-        return new OrderCreated(order.Id, order.Total);
-    }
-}
-
-// Query — lettura senza side effect, AsNoTracking obbligatorio
-public sealed record GetOrderQuery(Guid OrderId)
-    : IRequest<OneOf<OrderDto, NotFound>>;
-
-public sealed class GetOrderHandler(IAppDbContext db)
-    : IRequestHandler<GetOrderQuery, OneOf<OrderDto, NotFound>>
-{
-    public async Task<OneOf<OrderDto, NotFound>> Handle(
-        GetOrderQuery q, CancellationToken ct)
-    {
-        var order = await db.Orders
-            .AsNoTracking()
-            .Where(o => o.Id == q.OrderId)
-            .Select(o => new OrderDto(o.Id, o.CustomerId, o.Total, o.Status))
-            .FirstOrDefaultAsync(ct);
-        return order is not null ? order : new NotFound($"Order {q.OrderId}");
-    }
-}
-```
-
-### CQRS con Read Store Separato
-
-Attiva quando il read model diverge significativamente:
-- **Write side**: EF Core + PostgreSQL (integrità transazionale, domain events, audit)
-- **Read side**: Dapper + SQL Server read replica (query denormalizzate, performance)
-- **Sync**: Outbox Pattern — dopo commit write, background worker pubblica eventi di dominio; proiettore aggiorna read store in modo asincrono (eventual consistency)
-
-### CQRS + MediatR — Quando sì / quando no
-
-| Usa MediatR | Non usare MediatR |
-|---|---|
-| Pipeline behavior cross-cutting (validation, logging, transaction) su molti handler | < 10 handler totali |
-| Comandi/queries multipli per feature | Feature a singola operazione CRUD |
-| Disaccoppiamento controller→handler necessario | Progetto piccolo, team unico |
-
-### Anti-pattern CQRS
-
-| # | Pattern | Fix |
-|---|---|---|
-| CQRS1 | Command che restituisce entity invece di result type | `OneOf<T, TError>` o result dedicato |
-| CQRS2 | Query con SaveChanges | Query = read-only, mai side effect |
-| CQRS3 | Stesso DTO per Command e Query | Command input ≠ Query output — responsabilità diverse |
-| CQRS4 | CQRS + Event Sourcing per CRUD semplice | Overengineering enorme; rimuovere Event Sourcing |
-| CQRS5 | Read store aggiornato in modo sincrono nella stessa transazione | Outbox + eventual consistency |
 
 ---
 
@@ -111,108 +58,6 @@ Attiva quando il read model diverge significativamente:
 | Sostituzione polling HTTP periodico | SignalR + `IHubContext<T>` |
 | Backend-to-backend streaming | **gRPC streaming** (non SignalR) |
 | Messaging fire-and-forget | **WebSocket raw** o SSE |
-
-### Hub con Interfaccia Tipizzata
-
-```csharp
-// Interfaccia lato client — tipo forte, niente magic string
-public interface INotificationClient
-{
-    Task OrderStatusChanged(Guid orderId, string status, DateTimeOffset timestamp);
-    Task ItemCreated(ItemDto item);
-    Task ErrorOccurred(string code, string message);
-}
-
-public sealed class NotificationHub(ILogger<NotificationHub> logger) : Hub<INotificationClient>
-{
-    public override async Task OnConnectedAsync()
-    {
-        var userId = Context.UserIdentifier;
-        if (!string.IsNullOrEmpty(userId))
-            await Groups.AddToGroupAsync(Context.ConnectionId, GroupNames.ForUser(userId));
-
-        logger.LogDebug("Client {ConnectionId} connesso come user {UserId}",
-            Context.ConnectionId, userId);
-        await base.OnConnectedAsync();
-    }
-
-    public override async Task OnDisconnectedAsync(Exception? ex)
-    {
-        var userId = Context.UserIdentifier;
-        if (!string.IsNullOrEmpty(userId))
-            await Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupNames.ForUser(userId));
-
-        logger.LogDebug("Client {ConnectionId} disconnesso", Context.ConnectionId);
-        await base.OnDisconnectedAsync(ex);
-    }
-}
-
-// Pubblicazione da servizio (non da Hub)
-public sealed class OrderNotifier(
-    IHubContext<NotificationHub, INotificationClient> hubContext,
-    ILogger<OrderNotifier> logger,
-    TimeProvider clock) : IOrderNotifier
-{
-    public async Task NotifyStatusChange(Guid orderId, string userId, string status, CancellationToken ct)
-    {
-        await hubContext.Clients
-            .User(userId)
-            .OrderStatusChanged(orderId, status, clock.GetUtcNow());
-
-        logger.LogInformation("Notifica status ordine {OrderId} → {Status} per user {UserId}", orderId, status, userId);
-    }
-}
-
-// Registrazione DI richiesta dai componenti che ricevono TimeProvider
-builder.Services.AddSingleton(TimeProvider.System);
-```
-
-### Streaming Server→Client
-
-```csharp
-// Per flussi di dati continui: Channel<T> non blocca il thread dell'Hub
-public ChannelReader<ProgressUpdate> StreamProgress(Guid jobId, CancellationToken ct)
-{
-    var channel = Channel.CreateBounded<ProgressUpdate>(
-        new BoundedChannelOptions(100) { FullMode = BoundedChannelFullMode.DropOldest });
-
-    _ = WriteUpdatesAsync(jobId, channel.Writer, ct);
-    return channel.Reader;
-}
-
-private async Task WriteUpdatesAsync(
-    Guid jobId, ChannelWriter<ProgressUpdate> writer, CancellationToken ct)
-{
-    try
-    {
-        await foreach (var update in _jobService.GetUpdatesAsync(jobId, ct))
-            await writer.WriteAsync(update, ct);
-        writer.Complete();
-    }
-    catch (Exception ex)
-    {
-        writer.Complete(ex);
-    }
-}
-```
-
-### Scale-Out
-
-| Scenario | Soluzione |
-|---|---|
-| 2-5 server, < 10k connessioni | **Redis backplane** (`AddStackExchangeRedis()`) |
-| > 10k connessioni, serverless | **Azure SignalR Service** o **AWS API Gateway WebSocket** |
-| On-premise | Redis backplane |
-
-### Anti-pattern SignalR
-
-| # | Pattern | Fix |
-|---|---|---|
-| SIG1 | `IHubContext` injection in controller con business logic | Servizio dedicato (vedi `OrderNotifier`) |
-| SIG2 | Operazioni I/O dentro Hub (blocca connessione) | `Channel<T>` + background processing |
-| SIG3 | Entity con navigation property serializzate in messaggio | DTO dedicati senza cicli |
-| SIG4 | Nessun cleanup in `OnDisconnectedAsync` | Rimuovere da Groups, rilasciare risorse |
-| SIG5 | String interpolation per group/user ID | Costanti tipizzate o `nameof()` |
 
 ## Esecuzione ordinata di transizioni (ON/OFF, flap)
 
@@ -231,106 +76,6 @@ private async Task WriteUpdatesAsync(
 | API pubblica per sviluppatori terzi (esplorabilità) | API interna, team singolo |
 | Client necessita query composte (join, filtri, proiezioni) | CRUD semplice |
 
-### Setup
-
-Verificare il nome esatto del metodo (`AddMaxExecutionDepth` o `AddMaxExecutionDepthRule` a seconda della versione) contro la versione di HotChocolate in uso.
-
-```csharp
-// Program.cs
-builder.Services
-    .AddGraphQLServer()
-    .AddQueryType<OrderQueries>()
-    .AddMutationType<OrderMutations>()
-    .AddSubscriptionType<OrderSubscriptions>()
-    .AddFiltering()
-    .AddSorting()
-    .AddProjections()
-    .AddMaxExecutionDepth(10)
-    .AddDiagnosticEventListener<GraphQlErrorLogger>();
-
-app.MapGraphQL();
-```
-
-### Query + DataLoader (N+1 Prevention)
-
-```csharp
-[QueryType]
-public sealed class OrderQueries
-{
-    [UsePaging]
-    [UseFiltering]
-    [UseSorting]
-    public IQueryable<Order> GetOrders([Service] AppDbContext db)
-        => db.Orders.AsNoTracking();  // AsNoTracking obbligatorio su query read-only
-
-    public async Task<Order?> GetOrderById(
-        [Service] AppDbContext db, Guid id, CancellationToken ct)
-        => await db.Orders.AsNoTracking().FirstOrDefaultAsync(o => o.Id == id, ct);
-}
-
-// DataLoader per batch N+1
-public sealed class CustomerByIdDataLoader(
-    IBatchScheduler scheduler,
-    AppDbContext db) : BatchDataLoader<Guid, Customer>(scheduler)
-{
-    protected override async Task<IReadOnlyDictionary<Guid, Customer>> LoadBatchAsync(
-        IReadOnlyList<Guid> keys, CancellationToken ct)
-    {
-        return await db.Customers
-            .Where(c => keys.Contains(c.Id))
-            .ToDictionaryAsync(c => c.Id, ct);
-    }
-}
-```
-
-### Mutation con Result Pattern
-
-```csharp
-[MutationType]
-public sealed class OrderMutations
-{
-    [Error<ValidationFailed>]
-    public async Task<Order> CreateOrder(
-        [Service] IMediator mediator,
-        CreateOrderInput input,
-        CancellationToken ct)
-    {
-        var result = await mediator.Send(
-            new CreateOrderCommand(input.CustomerId, input.Lines), ct);
-        return result.Match(
-            order => order,
-            failed => throw new GraphQLException(
-                ErrorBuilder.New().SetMessage(failed.Message).SetCode("VALIDATION").Build()));
-    }
-}
-```
-
-### Subscription (Real-Time)
-
-```csharp
-[SubscriptionType]
-public sealed class OrderSubscriptions
-{
-    [Subscribe]
-    [Topic("orders/{orderId}")]
-    public OrderStatusChanged OrderStatusChanged(
-        [EventMessage] OrderStatusChanged status, Guid orderId) => status;
-
-    // Pubblicazione da servizio
-    // await eventSender.SendAsync($"orders/{orderId}", status, ct);
-}
-```
-
-### Anti-pattern GraphQL
-
-| # | Pattern | Fix |
-|---|---|---|
-| GQL1 | `[UseProjections]` senza DataLoader | N+1 devastante: DataLoader obbligatorio |
-| GQL2 | Query senza depth/complexity limit | `AddMaxExecutionDepth(10)` + cost analyzer |
-| GQL3 | Stessa entity per input e output | Input type dedicato per mutation |
-| GQL4 | Subscription senza `[Topic]` | Routing selettivo obbligatorio |
-| GQL5 | EF Core tracking su query GraphQL | `AsNoTracking()` sempre su query |
-
 ---
 
 ## Feature Flags — Microsoft.FeatureManagement
@@ -345,33 +90,6 @@ public sealed class OrderSubscriptions
 | Configurazione per ambiente | Feature flag per environment |
 | Configurazione statica e prevedibile | **Non serve** — `appsettings.json` basta |
 
-### Setup e Utilizzo
-
-```csharp
-// Program.cs
-builder.Services.AddFeatureManagement();
-
-// Isolamento dietro interfaccia (mai if(feature) sparso)
-public sealed class OrderService(
-    IFeatureManager features,
-    IOrderRepository legacy,
-    IOrderRepositoryV2 modern) : IOrderService
-{
-    public async Task<IReadOnlyList<OrderDto>> GetAllAsync(CancellationToken ct)
-        => await features.IsEnabledAsync("ModernOrderQuery")
-            ? modern.GetAllAsync(ct)
-            : legacy.GetAllAsync(ct);
-}
-```
-
-### Anti-pattern Feature Flags
-
-| # | Pattern | Fix |
-|---|---|---|
-| FF1 | Flag permanente mai rimosso | Ogni flag ha data di rimozione (es. `// TODO: rimuovere entro 2026-09`) |
-| FF2 | `if (featureManager.IsEnabledAsync(...))` in 50 punti | Isolare dietro interfaccia, una sola factory |
-| FF3 | Flag per ogni piccola variazione | Solo per cambiamenti con rischio rollback |
-
 ---
 
 ## Distributed Caching — Strategie Avanzate
@@ -383,98 +101,6 @@ public sealed class OrderService(
 | **L1 — In-Memory** | `IMemoryCache` / `FrozenDictionary` | < 1ms | secondi-minuti | Hot data, reference data |
 | **L2 — Distributed** | Redis / ElastiCache | 1-3ms | minuti-ore | Cache condivisa multi-istanza |
 | **L3 — Fallback** | DB read replica | 10-50ms | ore-giorni | Cold start L2, dati semi-statici |
-
-### Pattern: Cache-Aside con Stampede Protection
-
-```csharp
-public sealed class CacheAside<T>(
-    IDistributedCache cache,
-    Func<string, CancellationToken, Task<T>> factory,
-    int ttlSeconds = 300,
-    TimeSpan? populateTimeout = null)
-{
-    private readonly ConcurrentDictionary<string, Lazy<Task<T>>> _inflight = [];
-
-    public async ValueTask<T> GetAsync(string key, CancellationToken ct = default)
-    {
-        var cached = await cache.GetAsync(key, ct);
-        if (cached is not null) return JsonSerializer.Deserialize<T>(cached)!;
-
-        var operation = _inflight.GetOrAdd(
-            key,
-            cacheKey => new Lazy<Task<T>>(
-                () => PopulateAndRemoveAsync(cacheKey),
-                LazyThreadSafetyMode.ExecutionAndPublication));
-
-        var population = operation.Value;
-        _ = population.ContinueWith(
-            static task => _ = task.Exception,
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
-        return await population.WaitAsync(ct);
-    }
-
-    private async Task<T> PopulateAndRemoveAsync(string key)
-    {
-        using var timeout = new CancellationTokenSource(
-            populateTimeout ?? TimeSpan.FromSeconds(30));
-        try
-        {
-            var cached = await cache.GetAsync(key, timeout.Token);
-            if (cached is not null) return JsonSerializer.Deserialize<T>(cached)!;
-
-            var value = await factory(key, timeout.Token);
-            await cache.SetAsync(
-                key,
-                JsonSerializer.SerializeToUtf8Bytes(value),
-                new DistributedCacheEntryOptions
-                {
-                    AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(ttlSeconds)
-                },
-                timeout.Token);
-            return value;
-        }
-        finally
-        {
-            _inflight.TryRemove(key, out _);
-        }
-    }
-}
-```
-
-Registra `CacheAside<T>` come singleton, oppure sposta `_inflight` in un
-coordinatore singleton condiviso: un'istanza transient non protegge richieste
-concorrenti. Il token del singolo caller interrompe solo `WaitAsync(ct)`; il
-popolamento condiviso usa un timeout proprio e rimuove sempre la chiave.
-
-```csharp
-builder.Services.AddSingleton<CacheAside<OrderDto>>(sp =>
-{
-    var scopes = sp.GetRequiredService<IServiceScopeFactory>();
-    return new CacheAside<OrderDto>(
-        sp.GetRequiredService<IDistributedCache>(),
-        async (key, ct) =>
-        {
-            await using var scope = scopes.CreateAsyncScope();
-            return await scope.ServiceProvider
-                .GetRequiredService<IOrderRepository>()
-                .GetByCacheKeyAsync(key, ct);
-        });
-});
-```
-
-La factory singleton non deve catturare servizi scoped: crea uno scope per ogni
-popolamento, come nell'esempio.
-
-### Cache Invalidation
-
-| Strategia | Consistenza | Costo | Quando |
-|---|---|---|---|
-| **TTL semplice** | Eventuale | Zero | Dati tolleranti stale |
-| **Write-through** | Forte | Latenza scrittura | Coerenza richiesta |
-| **Write-behind** | Eventuale | Complessità | Alte write |
-| **Tag-based bulk** | Eventuale | Media | Dati correlati (`user-{id}-*`) |
 
 ---
 
@@ -489,40 +115,6 @@ popolamento, come nell'esempio.
 | `dotnet-gcdump` | Heap dump, memory leak detection | `.gcdump` → PerfView/Visual Studio |
 | `dotnet-dump` | Crash dump, deadlock, thread pool starvation | `.dmp` → `dotnet-dump analyze` |
 | **BenchmarkDotNet** | Micro-benchmark (metodo singolo) | Report HTML/Markdown |
-
-### BenchmarkDotNet Template
-
-Richiede **BenchmarkDotNet 0.14+** per il moniker `RuntimeMoniker.Net100` (.NET 10). Se il progetto usa una versione precedente, verificare il moniker più recente supportato in quella versione prima di usare questo template.
-
-```csharp
-[SimpleJob(RuntimeMoniker.Net100)]
-[MemoryDiagnoser]
-[MarkdownExporter]
-public sealed class OrderServiceBenchmarks
-{
-    private IOrderService _service = null!;
-
-    [GlobalSetup]
-    public void Setup() => _service = new OrderService(
-        new FakeRepository(1000), TimeProvider.System);
-
-    [Benchmark(Baseline = true)]
-    public async Task<List<OrderDto>> Baseline()
-        => await _service.GetAllAsync(CancellationToken.None);
-
-    [Benchmark]
-    public async Task<List<OrderDto>> Optimized()
-        => await _service.GetAllOptimizedAsync(CancellationToken.None);
-}
-```
-
-### Anti-pattern Profiling
-
-| # | Pattern | Fix |
-|---|---|---|
-| PROF1 | Ottimizzare senza misurare | `dotnet-counters` prima, BenchmarkDotNet dopo |
-| PROF2 | Benchmark senza `[MemoryDiagnoser]` | GC pressure domina la CPU |
-| PROF3 | Single-shot timing con `Stopwatch` | Usa BenchmarkDotNet (warmup, statistiche, tiered JIT) |
 
 ---
 
