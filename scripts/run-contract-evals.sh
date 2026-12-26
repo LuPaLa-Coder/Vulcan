@@ -320,6 +320,17 @@ validate_medium_priority_contracts() {
     assert_contains "$agent" "<!-- BEGIN:PARTIAL:dependency-health-policy -->"
   done
 
+  for agent in Core AWS Azure Patterns; do
+    assert_contains "Vulcan.$agent.agent.md" "<!-- BEGIN:PARTIAL:prove-consegna -->"
+    assert_contains "Vulcan.$agent.agent.md" "- **Test rosso**:"
+  done
+  # Il modello lo sceglie chi installa il plugin.
+  for agent in plugin/agents/*.md; do
+    if sed -n '2,/^---$/p' "$agent" | grep -q '^model:'; then
+      fail "$agent imposes a model"
+    fi
+  done
+
   assert_not_contains Vulcan.SCA.agent.md \
     "0 vulnerabili · 0 deprecati · 0 outdated"
   assert_not_contains Vulcan.SCA.agent.md \

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Prove da consegnare e casi limite
+- Core, AWS, Azure e Patterns chiedono nel rapporto il test rosso, la fonte dei
+  fatti sul framework e, per i lavori di velocità, la misura prima/dopo.
+- Aggiunta una lista di casi limite da coprire: cicli, omonimi e overload, record
+  danneggiati, scritture interrotte, chiamanti di funzioni condivise.
+- Blocco condiviso in `partials/prove-consegna.md`.
+- Installer e plugin Claude Code portati da `3.4.3` a `3.4.4`.
+
 ### Contesto ridotto nel plugin Claude Code
 - Core, Patterns, AWS e Azure dichiarano `Read, Edit, Write, Grep, Glob, Bash`
   invece di ereditare tutti i tool dell'host: circa 20k token in meno a turno
